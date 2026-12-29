@@ -165,12 +165,34 @@ def _key_vendor(spec: str) -> str | None:
     }.get(vendor, vendor)
 
 
-def _vendor_has_key(cfg: Config, spec: str) -> bool:
+def _key_vendors(spec: str) -> list[str]:
+    """Every vendor whose API key `spec` needs, in order without duplicates."""
     vendor, rest = split_spec(spec)
-    if vendor == "split":  # each half reads its own key
-        return all(_vendor_has_key(cfg, half) for half in rest.split("|"))
-    key_vendor = _key_vendor(spec)
-    return key_vendor is None or cfg.api_key(key_vendor) is not None
+    if vendor == "split":
+        out: list[str] = []
+        for half in rest.split("|"):
+            for v in _key_vendors(half):
+                if v not in out:
+                    out.append(v)
+        return out
+    v = _key_vendor(spec)
+    return [v] if v is not None else []
+
+
+def _missing_key_envs(cfg: Config, spec: str) -> list[str]:
+    """Env var names for the keys `spec` needs that are not set yet."""
+    envs: list[str] = []
+    for vendor in _key_vendors(spec):
+        if not vendor or cfg.api_key(vendor) is not None:
+            continue
+        env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, f"{vendor.upper()}_API_KEY")])[0]
+        if env not in envs:
+            envs.append(env)
+    return envs
+
+
+def _vendor_has_key(cfg: Config, spec: str) -> bool:
+    return all(cfg.api_key(v) is not None for v in _key_vendors(spec))
 
 
 # ---------------------------------------------------------------------- doctor
@@ -727,9 +749,9 @@ def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
-        # The variable this checker reads (GEMINI_API_KEY for gemini-decision).
-        vendor = _key_vendor(cfg.decider) or "openai"
-        env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, "OPENAI_API_KEY")])[0]
+        # Every variable this checker reads that is not set yet (both halves for split:).
+        envs = _missing_key_envs(cfg, cfg.decider) or ["OPENAI_API_KEY"]
+        env = " and ".join(envs)
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Freefall uses the offline 'local' checker. "
             f"That works; set {env} for a smarter one."

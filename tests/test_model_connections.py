@@ -371,6 +371,31 @@ def test_session_warms_the_planner_and_decider_servers_that_have_keys(monkeypatc
     assert _warmed(Config(provider="openai:gpt-6-luna", decider="openai:gpt-6-luna")) == ["https://api.openai.com/v1"]
 
 
+def test_session_warms_both_halves_of_a_split_decider(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LIQUID_API_KEY", "l")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "o")
+    spec = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+    assert _warmed(Config(provider="fake:demo", decider=spec)) == [
+        "https://api.liquid.ai/decisions/v1",
+        "https://openrouter.ai/api/v1",
+    ]
+    # Planner on OpenRouter too: deduplicated.
+    assert _warmed(Config(provider="openrouter:anthropic/claude-haiku-5.5", decider=spec)) == [
+        "https://openrouter.ai/api/v1",
+        "https://api.liquid.ai/decisions/v1",
+    ]
+    # One local half: only the remote half is warmed.
+    assert _warmed(Config(provider="fake:demo", decider="split:liquid:d1.3-ultra|local")) == [
+        "https://api.liquid.ai/decisions/v1",
+    ]
+    # Missing key for one half: only the keyed half is warmed.
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert _warmed(Config(provider="fake:demo", decider=spec)) == [
+        "https://api.liquid.ai/decisions/v1",
+    ]
+
+
 def test_session_warms_before_the_task_path_loaded(monkeypatch):
     # A warm-up that runs before Session.create loaded the task path (a test,
     # a bench) loads it itself instead of failing on an unbound _http.

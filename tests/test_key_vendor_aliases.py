@@ -10,7 +10,7 @@ import asyncio
 import pytest
 from test_firstrun import ALL_OK, _clear_keys, _session
 
-from freefall.cli import _key_vendor, _vendor_has_key, doctor_fixes, serve_notes
+from freefall.cli import _key_vendor, _vendor_has_key, doctor_fixes, doctor_notes, serve_notes
 from freefall.config import DEFAULT_KEY_ENVS, Config
 from freefall.decide import DECIDERS
 from freefall.live import LIVE_VENDORS
@@ -48,6 +48,56 @@ def test_a_split_decider_has_its_key_only_when_both_halves_do(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     assert _vendor_has_key(Config(), spec)
     assert _vendor_has_key(Config(), "split:local|local")
+
+
+def test_doctor_notes_names_only_missing_keys_for_a_split_decider(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.delenv("LIQUID_API_KEY", raising=False)
+    spec = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+
+    (note,) = doctor_notes(Config(decider=spec))
+    assert "set LIQUID_API_KEY and OPENROUTER_API_KEY" in note
+
+    monkeypatch.setenv("LIQUID_API_KEY", "x")
+    (note,) = doctor_notes(Config(decider=spec))
+    assert "set OPENROUTER_API_KEY" in note
+    assert "LIQUID_API_KEY" not in note
+
+    monkeypatch.delenv("LIQUID_API_KEY")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    (note,) = doctor_notes(Config(decider=spec))
+    assert "set LIQUID_API_KEY" in note
+    assert "OPENROUTER_API_KEY" not in note
+
+    monkeypatch.setenv("LIQUID_API_KEY", "x")
+    assert doctor_notes(Config(decider=spec)) == []
+
+    # Same vendor on both halves: named once, not duplicated.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    (note,) = doctor_notes(Config(decider="split:openai:gpt-6-luna|structured:openai:gpt-5.4-mini"))
+    assert note.count("OPENAI_API_KEY") == 1
+
+
+def test_require_key_checks_every_half_of_a_split_decider(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.delenv("LIQUID_API_KEY", raising=False)
+    spec = "split:liquid:d1.3-ultra|structured:openrouter:openai/gpt-6-luna"
+
+    async def run():
+        async with _session(Config(provider="fake:demo", decider="local"), "dry-run") as (_, s):
+            with pytest.raises(MissingKey) as exc:
+                s.require_key(spec)
+            assert exc.value.env == "LIQUID_API_KEY"
+
+            monkeypatch.setenv("LIQUID_API_KEY", "x")
+            with pytest.raises(MissingKey) as exc:
+                s.require_key(spec)
+            assert exc.value.env == "OPENROUTER_API_KEY"
+
+            monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+            s.require_key(spec)  # both halves have keys: must not raise
+
+    asyncio.run(run())
 
 
 def test_openai_responses_reads_the_openai_key(monkeypatch):
