@@ -1072,11 +1072,17 @@ async def _run_async(args, cfg: Config) -> int:
     from .telemetry import Telemetry
 
     live = bool(args.live)
+    turbo = bool(getattr(args, "turbo", False))
     clock = SessionClock()
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
+    if turbo:
+        out(
+            "WARNING: --turbo active — bypassing all confirmation prompts including the hard safety floor "
+            "(Esc twice stops everything)"
+        )
     if notice := gate_profile_notice(cfg):
         out(notice)
 
@@ -1144,6 +1150,7 @@ async def _run_async(args, cfg: Config) -> int:
             confirm=terminal_confirm,
             live=live,
             confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+            turbo=turbo,
             fast_path=cfg.risk_fast_path,
             profile=cfg.gate_profile,
         )
@@ -1558,7 +1565,7 @@ def cmd_run(args) -> int:
         return 2
     if args.live:
         cfg.dry_run = False
-        if not args.yes_live:
+        if not (args.yes_live or args.turbo):
             print("LIVE mode moves your mouse and types on this computer. Esc twice stops it.")
             from .safety.terminal import ask_line
 
@@ -1810,6 +1817,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
+    )
+    r.add_argument(
+        "--turbo",
+        action="store_true",
+        help="bypass all confirmation prompts including the hard safety floor (Esc twice still stops)",
     )
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
     r.set_defaults(func=cmd_run)

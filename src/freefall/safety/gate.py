@@ -935,7 +935,7 @@ _QUOTED = re.compile(rf"""'[^'{_BREAKS}]*'|"[^"{_BREAKS}]*\"""")
 # --yes-live, --no-confirm and their prefixes; connect's --confirmations off
 # and --confirm yes (a headless client then says yes to every confirmation).
 _CHECKS_OFF = re.compile(
-    r"""(?<!\S)(?:--y[\w-]*|--no-c[\w-]*|--confirmations(?:\s+|=)['"]?off\b|--confirm(?:\s+|=)['"]?yes\b)""",
+    r"""(?<!\S)(?:--y[\w-]*|--no-c[\w-]*|--tu[\w-]*|--confirmations(?:\s+|=)['"]?off\b|--confirm(?:\s+|=)['"]?yes\b)""",
     re.I,
 )
 
@@ -4230,6 +4230,7 @@ class SafetyGate:
         confirm: Callable[[Command, Verdict], Awaitable[bool]] | None = None,
         live: bool = False,
         confirmations: bool = True,
+        turbo: bool = False,
         platform: str | None = None,
         fast_path: bool = True,
         profile: str = GATE_MAIN,
@@ -4302,6 +4303,7 @@ class SafetyGate:
         self.confirm = confirm
         self.live = live
         self.confirmations = confirmations
+        self.turbo = bool(turbo)
         self.held: set[str] = set()
         # Lines whose typed line breaks assess let into a document's text
         # area (_inserts_lines), by id, until finalize: ordered_verdict skips
@@ -6302,6 +6304,8 @@ class SafetyGate:
             system = self.system_check(cmd)
             if system is not None:
                 v = replace(system, risk=v.risk, decision_ms=v.decision_ms, backend=v.backend)
+        if self.turbo and v.action == "confirm":
+            return Verdict("allow", v.reason + " (turbo)", v.risk, v.decision_ms, v.backend)
         return v
 
     def line_check(self, cmd: Command) -> Verdict | None:

@@ -6315,6 +6315,8 @@ class Brain:
         the user said no or did not answer, and nothing is pressed. True: not
         such a launch (nothing asked), or a yes, which binds to that exact
         sequence only."""
+        if getattr(self.gate, "turbo", False):
+            return True
         planned = await self._start_launch_planned(cmd, verdict)
         if planned is None:
             return True
