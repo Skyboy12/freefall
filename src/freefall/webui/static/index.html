@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Freefall WebUI</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --panel-2: #192233;
+    --border: #273248;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #4ade80;
+    --yellow: #facc15;
+    --red: #f87171;
+    --purple: #c084fc;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; font-size: 14px; }
+  body { display: flex; flex-direction: column; }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+    gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: 0.2px; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    letter-spacing: 0.4px; text-transform: uppercase;
+  }
+  .pill.ok { color: var(--green); border-color: rgba(74,222,128,0.4); }
+  .pill.warn { color: var(--yellow); border-color: rgba(250,204,21,0.4); }
+  .pill.danger { color: var(--red); border-color: rgba(248,113,113,0.45); }
+  .pill.rec { color: #ff6b6b; border-color: rgba(248,113,113,0.5); display: none; align-items: center; gap: 5px; }
+  .pill.rec.active { display: inline-flex; }
+  .pill.rec::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #ff4d4d; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+  button {
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: opacity 0.15s, background 0.15s;
+  }
+  button:hover:not(:disabled) { background: #223049; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #06131f; border-color: transparent; }
+  button.primary:hover:not(:disabled) { background: #7dd3fc; }
+  button.stop { background: rgba(248,113,113,0.16); color: var(--red); border-color: rgba(248,113,113,0.45); }
+  button.stop:hover:not(:disabled) { background: rgba(248,113,113,0.28); }
+  button.allow { background: rgba(74,222,128,0.18); color: var(--green); border-color: rgba(74,222,128,0.45); }
+
+  main { flex: 1; display: grid; grid-template-columns: 1.45fr 1fr; gap: 12px; padding: 12px; min-height: 0; }
+  .stage, .side { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+
+  .screen-wrap { position: relative; flex: 1; background: #06090f; display: flex; align-items: center; justify-content: center; min-height: 280px; overflow: hidden; }
+  #live-img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
+  .placeholder { color: var(--muted); text-align: center; padding: 24px; line-height: 1.5; }
+  .hud {
+    position: absolute; left: 10px; right: 10px; bottom: 10px;
+    display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none;
+  }
+  .hud span {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; padding: 3px 8px; border-radius: 6px;
+    background: rgba(11,15,23,0.82); border: 1px solid rgba(255,255,255,0.08); color: var(--text);
+  }
+
+  .composer { padding: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: var(--panel); }
+  .row { display: flex; gap: 8px; }
+  input[type="text"], input[type="number"], select {
+    flex: 1; background: #0d1320; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 12px; font-size: 13px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel-2); }
+  .tab {
+    flex: 1; border: none; border-radius: 0; background: transparent; color: var(--muted);
+    padding: 10px; border-bottom: 2px solid transparent;
+  }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel); }
+  .tab-body { flex: 1; overflow-y: auto; padding: 12px; display: none; flex-direction: column; gap: 8px; min-height: 0; }
+  .tab-body.active { display: flex; }
+
+  #confirm-box {
+    display: none; border: 1px solid rgba(250,204,21,0.55); background: rgba(250,204,21,0.08);
+    border-radius: 10px; padding: 10px 12px; margin: 10px 12px 0;
+  }
+  #confirm-box.active { display: block; }
+  #confirm-title { color: var(--yellow); font-weight: 700; margin-bottom: 4px; font-size: 12px; text-transform: uppercase; }
+  #confirm-detail { font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin-bottom: 8px; word-break: break-word; }
+
+  .event {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.45; padding: 6px 9px; border-radius: 7px;
+    background: #0d1320; border-left: 3px solid var(--border); white-space: pre-wrap; word-break: break-word;
+  }
+  .event.turn { border-left-color: var(--accent); color: #bae6fd; }
+  .event.cmd { border-left-color: var(--green); color: #bbf7d0; }
+  .event.gate { border-left-color: var(--muted); color: #cbd5e1; }
+  .event.guidance { border-left-color: var(--purple); color: #e9d5ff; }
+  .event.warn { border-left-color: var(--yellow); color: #fef08a; }
+  .event.error { border-left-color: var(--red); color: #fecaca; }
+
+  .rec-card {
+    display: grid; grid-template-columns: 96px 1fr auto; gap: 10px; align-items: center;
+    padding: 8px; border-radius: 9px; background: #0d1320; border: 1px solid var(--border);
+  }
+  .rec-card img { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: #06090f; }
+  .rec-meta { min-width: 0; }
+  .rec-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rec-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  #player-wrap { display: none; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  #player-wrap.active { display: flex; }
+  video { width: 100%; border-radius: 8px; background: #000; max-height: 240px; }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: var(--muted); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding-top: 4px; }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-dot"></span>Freefall <span style="color:var(--muted);font-weight:500;">WebUI · Flash + Stream</span></div>
+  <div class="header-right">
+    <span id="rec-pill" class="pill rec">REC</span>
+    <span id="mode-pill" class="pill">DRY-RUN</span>
+    <span id="ws-pill" class="pill warn">CONNECTING</span>
+    <button id="stop-btn" class="stop" disabled>STOP</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="screen-wrap">
+      <img id="live-img" alt="Live screen stream" />
+      <div id="placeholder" class="placeholder">
+        <div style="font-size:15px;font-weight:600;color:var(--text);margin-bottom:6px;">No active screen stream</div>
+        Enter a task below and click <b>Run</b>. Frames stream every Nth frame while recording to MP4.
+      </div>
+      <div class="hud">
+        <span id="hud-frame">Frame: -</span>
+        <span id="hud-stride">Stride: 1/3</span>
+        <span id="hud-counts">Captured: 0 · Streamed: 0</span>
+        <span id="hud-res">-</span>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="row">
+        <input id="task-input" type="text" placeholder="Describe a task (e.g. Open Notepad, Describe what is visible on screen)..." />
+        <button id="run-btn" class="primary">Run</button>
+      </div>
+      <div class="row">
+        <input id="steer-input" type="text" placeholder="Live guidance while running (ARTEMIS-style mid-run steer)..." disabled />
+        <button id="steer-btn" disabled>Steer</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="side">
+    <div class="tabs">
+      <button class="tab active" data-tab="feed">Live Feed</button>
+      <button class="tab" data-tab="recordings">Recordings</button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </div>
+
+    <div id="confirm-box">
+      <div id="confirm-title">Confirmation required</div>
+      <div id="confirm-detail"></div>
+      <div class="row">
+        <button id="confirm-allow" class="allow">Allow</button>
+        <button id="confirm-deny" class="stop">Deny</button>
+      </div>
+    </div>
+
+    <div id="tab-feed" class="tab-body active">
+      <div class="event gate">Ready. Configure mode/provider in Settings and run a task.</div>
+    </div>
+
+    <div id="tab-recordings" class="tab-body">
+      <div id="player-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <b id="player-title" style="font-size:12px;">Replay</b>
+          <button id="player-close" style="padding:4px 8px;font-size:11px;">Close</button>
+        </div>
+        <video id="player-video" controls playsinline></video>
+        <div id="player-meta" class="note"></div>
+      </div>
+      <div id="rec-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <div id="tab-settings" class="tab-body">
+      <div class="field-row">
+        <div class="field">
+          <label for="cfg-mode">Mode</label>
+          <select id="cfg-mode">
+            <option value="dry-run">Dry-Run (safe)</option>
+            <option value="live">Live (confirm prompts)</option>
+            <option value="turbo">Live + Turbo (bypass floor)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-stride">Frame Stride (stream every Nth)</label>
+          <select id="cfg-stride">
+            <option value="1">Every frame (1)</option>
+            <option value="2">Every 2nd frame (2)</option>
+            <option value="3" selected>Every 3rd frame (3)</option>
+            <option value="5">Every 5th frame (5)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="cfg-provider">Provider</label>
+        <input id="cfg-provider" type="text" placeholder="openai-compatible:gemini-3.5-flash-lite" />
+      </div>
+      <div class="field">
+        <label for="cfg-decider">Decider</label>
+        <input id="cfg-decider" type="text" placeholder="local" />
+      </div>
+      <div class="field">
+        <label for="cfg-base-url">Base URL (OpenAI-compatible)</label>
+        <input id="cfg-base-url" type="text" placeholder="https://llm.skylab.id.vn/v1" />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="cfg-key-env">Key Env Var Name</label>
+          <input id="cfg-key-env" type="text" placeholder="ROUTER_API_KEY" />
+        </div>
+        <div class="field">
+          <label for="cfg-turns">Max Turns</label>
+          <input id="cfg-turns" type="number" min="1" max="30" value="4" />
+        </div>
+      </div>
+      <label class="checkbox-row"><input id="cfg-record" type="checkbox" checked /> Record session to MP4 (ffmpeg)</label>
+      <div id="key-status" class="note"></div>
+      <div class="note">API key values are never sent to or shown in the browser. Only the env variable name is stored. Esc twice stops live input.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let ws = null;
+let pendingConfirmId = null;
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    $("tab-" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "recordings") loadRecordings();
+  });
+});
+
+function addEvent(kind, text) {
+  const feed = $("tab-feed");
+  const el = document.createElement("div");
+  el.className = "event " + kind;
+  el.textContent = text;
+  feed.appendChild(el);
+  while (feed.children.length > 250) feed.removeChild(feed.firstChild);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function setRunning(running, mode, recording) {
+  $("run-btn").disabled = running;
+  $("stop-btn").disabled = !running;
+  $("steer-input").disabled = !running;
+  $("steer-btn").disabled = !running;
+  const mp = $("mode-pill");
+  mp.textContent = (mode || $("cfg-mode").value).toUpperCase();
+  mp.className = "pill" + (mode === "turbo" ? " danger" : mode === "live" ? " warn" : "");
+  $("rec-pill").classList.toggle("active", Boolean(running && recording));
+}
+
+function applyDefaults(d) {
+  if (!d) return;
+  if (!$("cfg-provider").value) $("cfg-provider").value = d.provider || "";
+  if (!$("cfg-decider").value) $("cfg-decider").value = "local";
+  if (!$("cfg-base-url").value) $("cfg-base-url").value = d.base_url || "";
+  if (!$("cfg-key-env").value) $("cfg-key-env").value = d.key_env || "";
+  $("key-status").textContent = d.has_key
+    ? `Key detected in environment variable $${d.key_env}`
+    : `No key detected yet for $${d.key_env || "provider"}`;
+}
+
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => {
+    $("ws-pill").textContent = "CONNECTED";
+    $("ws-pill").className = "pill ok";
+  };
+  ws.onclose = () => {
+    $("ws-pill").textContent = "RECONNECTING";
+    $("ws-pill").className = "pill warn";
+    setTimeout(connectWS, 1500);
+  };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "status") {
+      setRunning(msg.running, msg.mode, msg.recording);
+      if (msg.defaults) applyDefaults(msg.defaults);
+      if (msg.frame_stride) $("hud-stride").textContent = `Stride: 1/${msg.frame_stride}`;
+    } else if (msg.type === "frame") {
+      $("placeholder").style.display = "none";
+      const img = $("live-img");
+      img.style.display = "block";
+      img.src = "data:image/jpeg;base64," + msg.jpeg_b64;
+      $("hud-frame").textContent = `Frame: #${msg.seq}`;
+      $("hud-stride").textContent = `Stride: 1/${msg.stride}`;
+      $("hud-counts").textContent = `Captured: ${msg.captured} · Streamed: ${msg.streamed}`;
+      $("hud-res").textContent = `${msg.width}x${msg.height}`;
+    } else if (msg.type === "confirm_request") {
+      pendingConfirmId = msg.id;
+      $("confirm-detail").textContent = `${msg.command}${msg.into ? " into " + msg.into : ""}\nReason: ${msg.reason}`;
+      $("confirm-box").classList.add("active");
+      addEvent("warn", `[confirm] ${msg.command} (${msg.reason})`);
+    } else if (msg.type === "done") {
+      $("confirm-box").classList.remove("active");
+      pendingConfirmId = null;
+      addEvent(msg.status === "done" ? "cmd" : "warn", `[${msg.status}] ${msg.summary || ""} (frames: ${msg.streamed_frames}/${msg.captured_frames})`);
+      loadRecordings();
+    } else if (msg.type === "error") {
+      addEvent("error", `ERROR: ${msg.text}`);
+    } else if (msg.type === "guidance") {
+      addEvent("guidance", `[steer] ${msg.text}`);
+    } else if (msg.text) {
+      addEvent(msg.level || msg.type || "log", msg.text);
+    }
+  };
+}
+
+async function runTask() {
+  const task = $("task-input").value.trim();
+  if (!task) return;
+  $("tab-feed").innerHTML = "";
+  const body = {
+    task,
+    mode: $("cfg-mode").value,
+    provider: $("cfg-provider").value.trim(),
+    decider: $("cfg-decider").value.trim(),
+    base_url: $("cfg-base-url").value.trim(),
+    key_env: $("cfg-key-env").value.trim(),
+    max_turns: parseInt($("cfg-turns").value, 10) || 4,
+    frame_stride: parseInt($("cfg-stride").value, 10) || 3,
+    record: $("cfg-record").checked,
+  };
+  const r = await fetch("/api/tasks/run", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    addEvent("error", data.error || "Failed to start task");
+    return;
+  }
+  addEvent("turn", `Started ${data.session_id} (${data.mode}, stride=1/${data.frame_stride}, record=${data.recording})`);
+}
+
+async function steerTask() {
+  const text = $("steer-input").value.trim();
+  if (!text) return;
+  const r = await fetch("/api/tasks/steer", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({text}),
+  });
+  if (r.ok) $("steer-input").value = "";
+}
+
+async function stopTask() {
+  await fetch("/api/tasks/stop", {method: "POST"});
+}
+
+async function answerConfirm(allow) {
+  if (!pendingConfirmId) return;
+  const id = pendingConfirmId;
+  pendingConfirmId = null;
+  $("confirm-box").classList.remove("active");
+  await fetch("/api/tasks/confirm", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id, allow}),
+  });
+}
+
+async function loadRecordings() {
+  const r = await fetch("/api/recordings");
+  const data = await r.json();
+  const list = $("rec-list");
+  list.innerHTML = "";
+  const items = data.recordings || [];
+  if (!items.length) {
+    list.innerHTML = `<div class="note">No recordings yet.</div>`;
+    return;
+  }
+  items.forEach((rec) => {
+    const card = document.createElement("div");
+    card.className = "rec-card";
+    const img = document.createElement("img");
+    if (rec.has_thumb) img.src = `/api/recordings/${rec.session_id}/thumb.jpg`;
+    const meta = document.createElement("div");
+    meta.className = "rec-meta";
+    meta.innerHTML = `<div class="rec-title"></div><div class="rec-sub"></div>`;
+    meta.querySelector(".rec-title").textContent = rec.task || rec.session_id;
+    meta.querySelector(".rec-sub").textContent = `${rec.mode || ""} · ${rec.status || ""} · ${rec.streamed_frames || 0}f · stride 1/${rec.frame_stride || 1}${rec.has_video ? " · MP4" : ""}`;
+    const actions = document.createElement("div");
+    actions.style.display = "flex";
+    actions.style.gap = "6px";
+    if (rec.has_video) {
+      const play = document.createElement("button");
+      play.textContent = "Play";
+      play.style.padding = "5px 9px";
+      play.onclick = () => {
+        $("player-wrap").classList.add("active");
+        $("player-title").textContent = rec.task || rec.session_id;
+        $("player-meta").textContent = `${rec.session_id} · ${rec.provider || ""} · ${rec.duration_s || 0}s`;
+        $("player-video").src = `/api/recordings/${rec.session_id}/video.mp4`;
+        $("player-video").play().catch(() => {});
+      };
+      actions.appendChild(play);
+    }
+    const del = document.createElement("button");
+    del.textContent = "Del";
+    del.className = "stop";
+    del.style.padding = "5px 9px";
+    del.onclick = async () => {
+      await fetch(`/api/recordings/${rec.session_id}`, {method: "DELETE"});
+      loadRecordings();
+    };
+    actions.appendChild(del);
+    card.append(img, meta, actions);
+    list.appendChild(card);
+  });
+}
+
+$("run-btn").onclick = runTask;
+$("steer-btn").onclick = steerTask;
+$("stop-btn").onclick = stopTask;
+$("confirm-allow").onclick = () => answerConfirm(true);
+$("confirm-deny").onclick = () => answerConfirm(false);
+$("player-close").onclick = () => { $("player-video").pause(); $("player-wrap").classList.remove("active"); };
+$("task-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runTask(); });
+$("steer-input").addEventListener("keydown", (e) => { if (e.key === "Enter") steerTask(); });
+
+fetch("/api/status").then((r) => r.json()).then((d) => {
+  applyDefaults(d.defaults);
+  setRunning(d.running, d.mode, d.recording);
+});
+connectWS();
+</script>
+</body>
+</html>

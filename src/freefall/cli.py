@@ -165,12 +165,34 @@ def _key_vendor(spec: str) -> str | None:
     }.get(vendor, vendor)
 
 
-def _vendor_has_key(cfg: Config, spec: str) -> bool:
+def _key_vendors(spec: str) -> list[str]:
+    """Every vendor whose API key `spec` needs, in order without duplicates."""
     vendor, rest = split_spec(spec)
-    if vendor == "split":  # each half reads its own key
-        return all(_vendor_has_key(cfg, half) for half in rest.split("|"))
-    key_vendor = _key_vendor(spec)
-    return key_vendor is None or cfg.api_key(key_vendor) is not None
+    if vendor == "split":
+        out: list[str] = []
+        for half in rest.split("|"):
+            for v in _key_vendors(half):
+                if v not in out:
+                    out.append(v)
+        return out
+    v = _key_vendor(spec)
+    return [v] if v is not None else []
+
+
+def _missing_key_envs(cfg: Config, spec: str) -> list[str]:
+    """Env var names for the keys `spec` needs that are not set yet."""
+    envs: list[str] = []
+    for vendor in _key_vendors(spec):
+        if not vendor or cfg.api_key(vendor) is not None:
+            continue
+        env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, f"{vendor.upper()}_API_KEY")])[0]
+        if env not in envs:
+            envs.append(env)
+    return envs
+
+
+def _vendor_has_key(cfg: Config, spec: str) -> bool:
+    return all(cfg.api_key(v) is not None for v in _key_vendors(spec))
 
 
 # ---------------------------------------------------------------------- doctor
@@ -727,9 +749,9 @@ def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
-        # The variable this checker reads (GEMINI_API_KEY for gemini-decision).
-        vendor = _key_vendor(cfg.decider) or "openai"
-        env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, "OPENAI_API_KEY")])[0]
+        # Every variable this checker reads that is not set yet (both halves for split:).
+        envs = _missing_key_envs(cfg, cfg.decider) or ["OPENAI_API_KEY"]
+        env = " and ".join(envs)
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Freefall uses the offline 'local' checker. "
             f"That works; set {env} for a smarter one."
@@ -1072,11 +1094,17 @@ async def _run_async(args, cfg: Config) -> int:
     from .telemetry import Telemetry
 
     live = bool(args.live)
+    turbo = bool(getattr(args, "turbo", False))
     clock = SessionClock()
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
+    if turbo:
+        out(
+            "WARNING: --turbo active — bypassing all confirmation prompts including the hard safety floor "
+            "(Esc twice stops everything)"
+        )
     if notice := gate_profile_notice(cfg):
         out(notice)
 
@@ -1144,6 +1172,7 @@ async def _run_async(args, cfg: Config) -> int:
             confirm=terminal_confirm,
             live=live,
             confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+            turbo=turbo,
             fast_path=cfg.risk_fast_path,
             profile=cfg.gate_profile,
         )
@@ -1558,7 +1587,7 @@ def cmd_run(args) -> int:
         return 2
     if args.live:
         cfg.dry_run = False
-        if not args.yes_live:
+        if not (args.yes_live or args.turbo):
             print("LIVE mode moves your mouse and types on this computer. Esc twice stops it.")
             from .safety.terminal import ask_line
 
@@ -1758,7 +1787,21 @@ def build_parser() -> argparse.ArgumentParser:
         description="Voice-and-screen computer-use agent for macOS and Windows",
     )
     p.add_argument("--version", action="version", version=f"freefall {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd", required=False)
+    p.set_defaults(
+        func=cmd_webui,
+        host="127.0.0.1",
+        port=8780,
+        no_browser=False,
+        frame_stride=3,
+        no_record=False,
+        runs_dir=None,
+        config=None,
+        key_env=None,
+        display=None,
+        exclude_app=None,
+        capture_backend="auto",
+    )
 
     def common(sp):
         sp.add_argument("--config", help="TOML config path")
@@ -1810,6 +1853,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
+    )
+    r.add_argument(
+        "--turbo",
+        action="store_true",
+        help="bypass all confirmation prompts including the hard safety floor (Esc twice still stops)",
     )
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
     r.set_defaults(func=cmd_run)
@@ -1919,6 +1967,16 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    w = sub.add_parser("webui", aliases=["ui", "web"], help="launch the local WebUI (default when no command is given)")
+    common(w)
+    w.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
+    w.add_argument("--port", type=int, default=8780, help="bind port (default: 8780)")
+    w.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    w.add_argument("--frame-stride", type=int, default=3, help="stream and record every Nth frame (default: 3)")
+    w.add_argument("--no-record", action="store_true", help="disable MP4 session recording")
+    w.add_argument("--runs-dir", help="directory for logs and recordings")
+    w.set_defaults(func=cmd_webui)
     return p
 
 
@@ -2350,6 +2408,24 @@ def cmd_speech_model(args):
         return 1
     print("ready", flush=True)
     return 0
+
+
+def cmd_webui(args) -> int:
+    from .webui.server import run_webui
+
+    cfg = _config_from_args(args)
+    runs_dir = getattr(args, "runs_dir", None)
+    if runs_dir:
+        cfg.runs_dir = runs_dir
+    return run_webui(
+        cfg,
+        host=getattr(args, "host", "127.0.0.1"),
+        port=int(getattr(args, "port", 8780)),
+        open_browser=not getattr(args, "no_browser", False),
+        recordings_dir=Path(runs_dir) / "recordings" if runs_dir else None,
+        frame_stride=max(1, int(getattr(args, "frame_stride", 3))),
+        record_default=not getattr(args, "no_record", False),
+    )
 
 
 def cmd_mcp(args):

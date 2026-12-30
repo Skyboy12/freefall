@@ -75,6 +75,7 @@ from ..providers.base import (
     unreadable_reply,
 )
 from ..redact import error_text, redact, redact_value, safe_error, scrub_long_tokens
+from .flash_memory import FlashMemory
 from . import (
     done_plan,
     done_proof,
@@ -2579,7 +2580,9 @@ class Brain:
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
+        flash_memory: FlashMemory | None = None,
     ):
+        self.flash_memory: FlashMemory = flash_memory if flash_memory is not None else FlashMemory()
         self.provider = provider
         # (reason, brain time the hold was reported) while the client holds
         # screen frames, else None (server/session.py). No turn plans on, and
@@ -6315,6 +6318,8 @@ class Brain:
         the user said no or did not answer, and nothing is pressed. True: not
         such a launch (nothing asked), or a yes, which binds to that exact
         sequence only."""
+        if getattr(self.gate, "turbo", False):
+            return True
         planned = await self._start_launch_planned(cmd, verdict)
         if planned is None:
             return True
@@ -8315,6 +8320,7 @@ class Brain:
         self.feedback.extend(self._app_tips(table))
         if (sent_note := self._sent_note()) is not None:
             self.feedback.append(sent_note)
+        self.feedback.extend(self.flash_memory.prompt_hints(include_history=turn > 1))
         self._renumber_stale_hints(table)
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -8406,6 +8412,7 @@ class Brain:
 
         self._turn_request_t = request_t
         self._named_lines.clear()
+        self._turn_cmds: list[Command] = []
         parser = LineParser(
             width=frame.width,
             height=frame.height,
@@ -8425,6 +8432,7 @@ class Brain:
                 if item is None:
                     return
                 cmd, timing, assessment, plan = item
+                self._turn_cmds.append(cmd)
                 try:
                     if self._hold is not None:
                         await self._hold.wait()  # an overlapped step_done may still end the task
@@ -8438,6 +8446,13 @@ class Brain:
                     continue  # the lines left in the queue are skipped as interrupted
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
                     self._turn_mutated = True
+                    self.flash_memory.record_success()
+                elif timing.extra.get("verdict") == "deny" or timing.extra.get("error"):
+                    self.flash_memory.record_failure(
+                        turn,
+                        cmd.as_written,
+                        str(timing.extra.get("deny_reason") or timing.extra.get("error") or "denied"),
+                    )
                 if not self.cfg.dry_run and cmd.verb in MUTATING:
                     w = asyncio.create_task(self._watch_app_response(timing))
                     watchers.append(w)
@@ -8709,7 +8724,19 @@ class Brain:
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         # The dispatcher may have stopped after the provider's last chunk.
+        self.flash_memory.record_turn(
+            turn,
+            self.clock.now(),
+            [c.as_written for c in (getattr(self, "_turn_cmds", None) or ())],
+            outcome="stopped" if (stopped or self.killswitch.stopped) else ("empty" if n_cmds == 0 else "ok"),
+            element_count=len(table) if table else 0,
+            failed_reason=self.flash_memory.incident.last_reason if self.flash_memory.incident.active else "",
+        )
         return n_cmds, stopped or self.killswitch.stopped
+
+    def inject_guidance(self, text: str) -> bool:
+        """Queue a live steering instruction for the next planner turn."""
+        return self.flash_memory.inject_guidance(text)
 
     def _prefetch_first_press(self, frame: Frame, table) -> bool:
         """Guess the first press of this reply (first_press.py) and have the

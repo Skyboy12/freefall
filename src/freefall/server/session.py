@@ -858,13 +858,15 @@ class Session:
                 route = make(spec, self.cfg)
             except Exception:
                 continue  # the first real call reports a bad setting, as before
-            route = getattr(route, "provider", route)  # structured: a decider over a provider
-            base = getattr(route, "base_url", "")
-            # Without a key the first call fails before any model time, so
-            # there is nothing to hide; the bench and the tests run keyless.
-            key = getattr(route, "_key", None) or getattr(route, "api_key", None)
-            if key and isinstance(base, str) and base and base not in bases:
-                bases.append(base)
+            leaves = (route.done, route.rest) if hasattr(route, "done") and hasattr(route, "rest") else (route,)
+            for leaf in leaves:
+                leaf = getattr(leaf, "provider", leaf)  # structured: a decider over a provider
+                base = getattr(leaf, "base_url", "")
+                # Without a key the first call fails before any model time, so
+                # there is nothing to hide; the bench and the tests run keyless.
+                key = getattr(leaf, "_key", None) or getattr(leaf, "api_key", None)
+                if key and isinstance(base, str) and base and base not in bases:
+                    bases.append(base)
         await asyncio.gather(*(_http.warm(base) for base in bases))
 
     async def warm_provider(self):
@@ -1592,20 +1594,20 @@ class Session:
 
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
-        from ..cli import _key_vendor
+        from ..cli import _key_vendors
 
-        vendor = _key_vendor(spec)
-        if vendor is not None and (name := self.cfg.reload_windows_key(vendor)):
-            # Set after this brain started: the brain takes it now, instead of
-            # reporting it missing until the user restarts the brain.
-            print(
-                f"note: {name} was set in the Windows environment variables after the brain started; using it now",
-                file=sys.stderr,
-                flush=True,
-            )
-        if vendor is not None and self.cfg.api_key(vendor) is None:
-            envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
-            raise MissingKey(vendor, envs[0], self.platform)
+        for vendor in _key_vendors(spec):
+            if vendor and (name := self.cfg.reload_windows_key(vendor)):
+                # Set after this brain started: the brain takes it now, instead of
+                # reporting it missing until the user restarts the brain.
+                print(
+                    f"note: {name} was set in the Windows environment variables after the brain started; using it now",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if vendor and self.cfg.api_key(vendor) is None:
+                envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
+                raise MissingKey(vendor, envs[0], self.platform)
 
     def planning_brain(self, provider=None, decider=None, *, replay=False):
         """The brain for a planned task, or for a saved routine (`replay`:
