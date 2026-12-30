@@ -1787,7 +1787,21 @@ def build_parser() -> argparse.ArgumentParser:
         description="Voice-and-screen computer-use agent for macOS and Windows",
     )
     p.add_argument("--version", action="version", version=f"freefall {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd", required=False)
+    p.set_defaults(
+        func=cmd_webui,
+        host="127.0.0.1",
+        port=8780,
+        no_browser=False,
+        frame_stride=3,
+        no_record=False,
+        runs_dir=None,
+        config=None,
+        key_env=None,
+        display=None,
+        exclude_app=None,
+        capture_backend="auto",
+    )
 
     def common(sp):
         sp.add_argument("--config", help="TOML config path")
@@ -1953,6 +1967,16 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    w = sub.add_parser("webui", aliases=["ui", "web"], help="launch the local WebUI (default when no command is given)")
+    common(w)
+    w.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
+    w.add_argument("--port", type=int, default=8780, help="bind port (default: 8780)")
+    w.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    w.add_argument("--frame-stride", type=int, default=3, help="stream and record every Nth frame (default: 3)")
+    w.add_argument("--no-record", action="store_true", help="disable MP4 session recording")
+    w.add_argument("--runs-dir", help="directory for logs and recordings")
+    w.set_defaults(func=cmd_webui)
     return p
 
 
@@ -2384,6 +2408,24 @@ def cmd_speech_model(args):
         return 1
     print("ready", flush=True)
     return 0
+
+
+def cmd_webui(args) -> int:
+    from .webui.server import run_webui
+
+    cfg = _config_from_args(args)
+    runs_dir = getattr(args, "runs_dir", None)
+    if runs_dir:
+        cfg.runs_dir = runs_dir
+    return run_webui(
+        cfg,
+        host=getattr(args, "host", "127.0.0.1"),
+        port=int(getattr(args, "port", 8780)),
+        open_browser=not getattr(args, "no_browser", False),
+        recordings_dir=Path(runs_dir) / "recordings" if runs_dir else None,
+        frame_stride=max(1, int(getattr(args, "frame_stride", 3))),
+        record_default=not getattr(args, "no_record", False),
+    )
 
 
 def cmd_mcp(args):
